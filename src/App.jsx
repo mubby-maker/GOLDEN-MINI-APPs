@@ -11,16 +11,12 @@ import {
   Copy,
   Check,
   Share2,
-  ShieldCheck,
   Clock,
-  ArrowUpRight,
   CheckCircle2,
   XCircle,
   Sparkles,
   AlertCircle,
   RefreshCw,
-  LogOut,
-  LogIn,
   Megaphone,
 } from 'lucide-react';
 
@@ -35,61 +31,10 @@ const ADMIN_TELEGRAM_ID = 9278551040;
 const BOT_USERNAME = 'AllGoldenbot';
 const ANNOUNCEMENTS_CHANNEL_URL = 'https://t.me/+vZZ9ko_YLB5lMGU0';
 const DEFAULT_DEPOSIT_WALLET = '0xF8354B188fAC6B6341273641de4F014921F82032';
-const SESSION_LOGGED_OUT_KEY = 'golden_logged_out_v1';
-const TEST_PROFILE_KEY = 'golden_test_profile_v1';
-
-const TEST_PROFILES = {
-  free: {
-    telegram_id: 100000001,
-    first_name: 'Test Free User',
-    username: 'test_free',
-    referral_code: 'FREE101',
-    active_plan: 'none',
-    plan_expires_at: null,
-    mining_started_at: null,
-    daily_balance: 0,
-    referral_balance: 0,
-    total_earned: 0,
-    pending_withdrawal: 0,
-    bep20_wallet: '',
-    is_mock: true,
-  },
-  normal: {
-    telegram_id: 100000002,
-    first_name: 'Test Normal User',
-    username: 'test_normal',
-    referral_code: 'NORM202',
-    active_plan: 'normal',
-    plan_expires_at: new Date(Date.now() + 25 * 24 * 60 * 60 * 1000).toISOString(),
-    mining_started_at: null,
-    daily_balance: 4.0,
-    referral_balance: 1.4,
-    total_earned: 5.4,
-    pending_withdrawal: 0,
-    bep20_wallet: '0x1111111111111111111111111111111111111111',
-    is_mock: true,
-  },
-  premium: {
-    telegram_id: 100000003,
-    first_name: 'Test Premium User',
-    username: 'test_premium',
-    referral_code: 'PREM303',
-    active_plan: 'premium',
-    plan_expires_at: new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString(),
-    mining_started_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
-    daily_balance: 12.5,
-    referral_balance: 10.5,
-    total_earned: 23.0,
-    pending_withdrawal: 5.0,
-    bep20_wallet: '0x2222222222222222222222222222222222222222',
-    is_mock: true,
-  },
-};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [user, setUser] = useState(null);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [depositWallet, setDepositWallet] = useState(DEFAULT_DEPOSIT_WALLET);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
@@ -195,132 +140,76 @@ export default function App() {
     setPromoList(promos || []);
   };
 
-  const authenticateTelegramUser = async (forceLogin = false) => {
-    setLoading(true);
-    try {
-      const tg = window.Telegram?.WebApp;
-      if (tg) {
-        tg.ready();
-        tg.expand();
-        tg.setHeaderColor('#F8F9FA');
-      }
+  useEffect(() => {
+    const initApp = async () => {
+      try {
+        localStorage.removeItem('golden_logged_out_v1');
+        localStorage.removeItem('golden_test_profile_v1');
+        sessionStorage.removeItem('golden_logged_out_v1');
 
-      if (forceLogin) {
-        localStorage.removeItem(SESSION_LOGGED_OUT_KEY);
-        localStorage.removeItem(TEST_PROFILE_KEY);
-        sessionStorage.removeItem(SESSION_LOGGED_OUT_KEY);
-        setLoggedOut(false);
-      } else {
-        const wasLoggedOut =
-          localStorage.getItem(SESSION_LOGGED_OUT_KEY) === 'true' ||
-          sessionStorage.getItem(SESSION_LOGGED_OUT_KEY) === 'true';
-        if (wasLoggedOut) {
-          setLoggedOut(true);
-          setUser(null);
+        const tg = window.Telegram?.WebApp;
+        if (tg) {
+          tg.ready();
+          tg.expand();
+          tg.setHeaderColor('#F8F9FA');
+        }
+
+        const { data: settingsData } = await supabase
+          .from('app_settings')
+          .select('bep20_deposit_address')
+          .eq('id', 1)
+          .single();
+
+        if (settingsData?.bep20_deposit_address) {
+          setDepositWallet(settingsData.bep20_deposit_address);
+          setAdminWalletEdit(settingsData.bep20_deposit_address);
+        }
+
+        const tgUser = tg?.initDataUnsafe?.user;
+        const startParam =
+          tg?.initDataUnsafe?.start_param ||
+          new URLSearchParams(window.location.search).get('startapp') ||
+          '';
+
+        if (!tgUser?.id) {
           setLoading(false);
           return;
         }
-      }
 
-      // Load deposit address from settings
-      const { data: settingsData } = await supabase
-        .from('app_settings')
-        .select('bep20_deposit_address')
-        .eq('id', 1)
-        .single();
+        const telegramId = tgUser.id;
+        const username = tgUser.username || '';
+        const firstName = tgUser.first_name || 'Member';
+        const lastName = tgUser.last_name || '';
 
-      if (settingsData?.bep20_deposit_address) {
-        setDepositWallet(settingsData.bep20_deposit_address);
-        setAdminWalletEdit(settingsData.bep20_deposit_address);
-      }
+        const { data: userData, error } = await supabase.rpc('register_or_get_user', {
+          p_telegram_id: telegramId,
+          p_username: username,
+          p_first_name: firstName,
+          p_last_name: lastName,
+          p_ref_code: startParam,
+        });
 
-      const savedTestKey = localStorage.getItem(TEST_PROFILE_KEY);
-      if (savedTestKey && TEST_PROFILES[savedTestKey]) {
-        const mockUser = TEST_PROFILES[savedTestKey];
-        setUser(mockUser);
-        setWalletInput(mockUser.bep20_wallet || '');
-        setReferrals([]);
-        setWithdrawalHistory([]);
-        setActiveTab('home');
+        if (error) throw error;
+        setUser(userData);
+        setWalletInput(userData.bep20_wallet || '');
+
+        await loadUserExtras(telegramId);
+        if (Number(telegramId) === ADMIN_TELEGRAM_ID) {
+          await loadAdminData();
+        }
+      } catch (err) {
+        console.error(err);
+        showToast(err.message || 'Failed to connect to server', 'error');
+      } finally {
         setLoading(false);
-        return;
       }
+    };
 
-      const tgUser = tg?.initDataUnsafe?.user;
-      const startParam =
-        tg?.initDataUnsafe?.start_param ||
-        new URLSearchParams(window.location.search).get('startapp') ||
-        '';
-
-      const initData = tg?.initData;
-      if (!initData || !tgUser?.id) {
-        window.location.replace('https://t.me/AllGoldenbot');
-        setLoading(false);
-        return;
-      }
-
-      const telegramId = tgUser.id;
-      const username = tgUser.username || '';
-      const firstName = tgUser.first_name || 'Member';
-      const lastName = tgUser.last_name || '';
-
-      const { data: userData, error } = await supabase.rpc('register_or_get_user', {
-        p_telegram_id: telegramId,
-        p_username: username,
-        p_first_name: firstName,
-        p_last_name: lastName,
-        p_ref_code: startParam,
-      });
-
-      if (error) throw error;
-      setUser(userData);
-      setWalletInput(userData.bep20_wallet || '');
-
-      await loadUserExtras(telegramId);
-      if (telegramId === ADMIN_TELEGRAM_ID) {
-        await loadAdminData();
-      }
-    } catch (err) {
-      console.error(err);
-      showToast(err.message || 'Failed to connect to server', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Initialize Telegram WebApp & Authenticate User
-  useEffect(() => {
-    authenticateTelegramUser(false);
+    initApp();
   }, []);
 
-  const handleLogout = () => {
-    localStorage.setItem(SESSION_LOGGED_OUT_KEY, 'true');
-    sessionStorage.setItem(SESSION_LOGGED_OUT_KEY, 'true');
-    localStorage.removeItem(TEST_PROFILE_KEY);
-    setLoggedOut(true);
-    setUser(null);
-    setActiveTab('home');
-    showToast('Session cleared. Choose a login option below.');
-  };
+  const isAdmin = Number(user?.telegram_id) === ADMIN_TELEGRAM_ID;
 
-  const handleLoginWithTestProfile = (profileKey) => {
-    const profile = TEST_PROFILES[profileKey];
-    if (!profile) return;
-    localStorage.removeItem(SESSION_LOGGED_OUT_KEY);
-    sessionStorage.removeItem(SESSION_LOGGED_OUT_KEY);
-    localStorage.setItem(TEST_PROFILE_KEY, profileKey);
-    setLoggedOut(false);
-    setUser(profile);
-    setWalletInput(profile.bep20_wallet || '');
-    setReferrals([]);
-    setWithdrawalHistory([]);
-    setActiveTab('home');
-    showToast(`Switched to ${profile.first_name}`);
-  };
-
-  const isAdmin = Number(user?.telegram_id) === ADMIN_TELEGRAM_ID && !user?.is_mock;
-
-  // Check active plan & expiry
   const planStatus = useMemo(() => {
     if (!user || user.active_plan === 'none' || !user.plan_expires_at) {
       return { active: false, plan: 'none', daysLeft: 0, dailyRate: 0 };
@@ -334,7 +223,6 @@ export default function App() {
     return { active: true, plan: user.active_plan, daysLeft, dailyRate };
   }, [user, nowTs]);
 
-  // 24-Hour Golden Coin Timer State
   const miningStatus = useMemo(() => {
     if (!user?.mining_started_at) {
       return { state: 'idle', remainingMs: 0, formatted: '24:00:00', progress: 0 };
@@ -361,10 +249,8 @@ export default function App() {
     };
   }, [user, nowTs]);
 
-  // Combined Available Balance
   const totalAvailableBalance = Number(user?.daily_balance || 0) + Number(user?.referral_balance || 0);
 
-  // Compress selected screenshot so it stays compact for submission
   const handleProofFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) {
@@ -389,7 +275,6 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  // Handlers
   const handleSubmitPlanPayment = async (e) => {
     e.preventDefault();
     const cleanNote = txHashInput.trim();
@@ -405,13 +290,6 @@ export default function App() {
         : proofImageData
       : cleanNote;
 
-    if (user?.is_mock) {
-      showToast('Simulated proof submitted in test mode!');
-      setSelectedPlanModal(null);
-      setTxHashInput('');
-      setProofImageData('');
-      return;
-    }
     setSubmittingPlan(true);
     try {
       const amount = selectedPlanModal === 'premium' ? 3.0 : 1.0;
@@ -445,11 +323,6 @@ export default function App() {
     }
     setCoinActionLoading(true);
     try {
-      if (user?.is_mock) {
-        setUser((prev) => ({ ...prev, mining_started_at: new Date().toISOString() }));
-        showToast('Test Golden Coin is rolling! (Test session)');
-        return;
-      }
       const { data, error } = await supabase.rpc('start_daily_mining', {
         p_telegram_id: user.telegram_id,
       });
@@ -466,16 +339,6 @@ export default function App() {
   const handleClaimCoin = async () => {
     setCoinActionLoading(true);
     try {
-      if (user?.is_mock) {
-        setUser((prev) => ({
-          ...prev,
-          mining_started_at: null,
-          daily_balance: Number(prev.daily_balance || 0) + planStatus.dailyRate,
-          total_earned: Number(prev.total_earned || 0) + planStatus.dailyRate,
-        }));
-        showToast(`Claimed +$${planStatus.dailyRate.toFixed(2)} Daily Reward! (Test session)`);
-        return;
-      }
       const { data, error } = await supabase.rpc('claim_daily_mining', {
         p_telegram_id: user.telegram_id,
       });
@@ -494,16 +357,6 @@ export default function App() {
     if (!promoInput.trim()) return;
     setRedeemingPromo(true);
     try {
-      if (user?.is_mock) {
-        setUser((prev) => ({
-          ...prev,
-          daily_balance: Number(prev.daily_balance || 0) + 1.0,
-          total_earned: Number(prev.total_earned || 0) + 1.0,
-        }));
-        setPromoInput('');
-        showToast('Test promo redeemed (+$1.00 in test session)!');
-        return;
-      }
       const { data, error } = await supabase.rpc('redeem_promo_code', {
         p_telegram_id: user.telegram_id,
         p_code: promoInput.trim(),
@@ -526,11 +379,6 @@ export default function App() {
     }
     setSavingWallet(true);
     try {
-      if (user?.is_mock) {
-        setUser((prev) => ({ ...prev, bep20_wallet: walletInput.trim() }));
-        showToast('Test BEP20 wallet saved!');
-        return;
-      }
       const { data, error } = await supabase
         .from('users')
         .update({ bep20_wallet: walletInput.trim() })
@@ -559,11 +407,6 @@ export default function App() {
     }
     setWithdrawing(true);
     try {
-      if (user?.is_mock) {
-        showToast('Test withdrawal validated! (Not sent to live database)');
-        setWithdrawAmount('');
-        return;
-      }
       const { data, error } = await supabase.rpc('request_withdrawal', {
         p_telegram_id: user.telegram_id,
         p_source: withdrawSource,
@@ -583,7 +426,6 @@ export default function App() {
     }
   };
 
-  // Admin Actions
   const handleAdminPayment = async (paymentId, action) => {
     try {
       const { error } = await supabase.rpc('admin_review_payment', {
@@ -675,56 +517,20 @@ export default function App() {
     );
   }
 
-  // Logged-out / Session Switcher Screen
-  if (loggedOut || !user) {
+  if (!user) {
     return (
-      <div className="min-h-screen bg-[#0F1E36] text-white flex flex-col items-center justify-center p-6 max-w-md mx-auto">
-        <div className="w-16 h-16 rounded-full bg-amber-400/15 border border-amber-400/40 flex items-center justify-center mb-4">
-          <Crown className="w-9 h-9 text-amber-400" />
-        </div>
-        <h2 className="text-xl font-extrabold text-center">GOLDEN Mini App</h2>
-        <p className="text-xs text-slate-300 mt-1 mb-6 text-center">
-          {loggedOut
-            ? 'You logged out of your active session. Choose how you want to log back in:'
-            : 'Open inside Telegram to sign in automatically.'}
+      <div className="min-h-screen bg-[#0F1E36] text-white flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto">
+        <Crown className="w-14 h-14 text-amber-400 mb-3" />
+        <h2 className="text-xl font-extrabold">GOLDEN Mini App</h2>
+        <p className="text-xs text-slate-300 mt-1 mb-5">
+          Open GOLDEN from @AllGoldenbot inside Telegram to sign in automatically.
         </p>
-
-        <div className="w-full space-y-3">
-          <button
-            onClick={() => authenticateTelegramUser(true)}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg"
-          >
-            <LogIn className="w-4 h-4" />
-            Log In with Telegram Account
-          </button>
-
-          <div className="pt-3 border-t border-white/10 space-y-2">
-            <p className="text-[11px] uppercase tracking-wider text-amber-300 font-bold text-center">
-              Test User Profiles (UI Preview Only)
-            </p>
-            <button
-              onClick={() => handleLoginWithTestProfile('free')}
-              className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-left flex justify-between items-center"
-            >
-              <span>Test Free / No Plan User</span>
-              <span className="text-[10px] bg-white/10 px-2 py-0.5 rounded-full">FREE</span>
-            </button>
-            <button
-              onClick={() => handleLoginWithTestProfile('normal')}
-              className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-left flex justify-between items-center"
-            >
-              <span>Test Normal Plan User ($1/24h)</span>
-              <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full">NORMAL</span>
-            </button>
-            <button
-              onClick={() => handleLoginWithTestProfile('premium')}
-              className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-left flex justify-between items-center"
-            >
-              <span>Test Premium User ($2.50/24h)</span>
-              <span className="text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-extrabold">PREMIUM</span>
-            </button>
-          </div>
-        </div>
+        <button
+          onClick={() => openTelegramUrl(`https://t.me/${BOT_USERNAME}`)}
+          className="px-6 py-3.5 rounded-2xl bg-amber-400 text-slate-950 font-extrabold text-sm"
+        >
+          Open @AllGoldenbot
+        </button>
       </div>
     );
   }
@@ -734,7 +540,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-slate-900 pb-36 max-w-md mx-auto relative font-sans">
-      {/* Custom Coin Spin CSS */}
       <style>{`
         @keyframes coinSpin3D {
           0% { transform: rotateY(0deg); }
@@ -748,25 +553,14 @@ export default function App() {
 
       {/* Top Mini App Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-100 px-4 py-3 flex items-center justify-between">
-        <button
-          onClick={handleLogout}
-          title="Log Out"
-          className="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Log Out</span>
-        </button>
-
+        <div className="w-14" />
         <div className="text-center">
           <h1 className="font-extrabold text-base tracking-tight text-slate-900 flex items-center justify-center gap-1">
             GOLDEN <Crown className="w-4 h-4 text-amber-500 fill-amber-400" />
           </h1>
-          <p className="text-[11px] text-slate-400 font-medium leading-none">
-            {user?.is_mock ? 'test session' : 'mini app'}
-          </p>
+          <p className="text-[11px] text-slate-400 font-medium leading-none">mini app</p>
         </div>
-
-        <div className="flex justify-end">
+        <div className="w-14 flex justify-end">
           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 uppercase">
             {planStatus.active ? planStatus.plan : 'Free'}
           </span>
@@ -785,12 +579,9 @@ export default function App() {
         </div>
       )}
 
-      {/* ==========================================
-          TAB 1: HOME SCREEN
-         ========================================== */}
+      {/* TAB 1: HOME SCREEN */}
       {activeTab === 'home' && (
         <main className="p-4 space-y-4">
-          {/* Greeting Row */}
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[11px] font-bold tracking-wider text-amber-600 uppercase">GOLDEN REWARDS</p>
@@ -803,7 +594,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Main Balance Card */}
           <div className="rounded-3xl bg-gradient-to-br from-[#0F1E36] via-[#13294B] to-[#6B4E16] p-5 text-white shadow-xl relative overflow-hidden">
             <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-amber-400/10 pointer-events-none" />
             <p className="text-xs text-slate-300 font-medium">Available balance</p>
@@ -834,7 +624,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Membership Plan Selector Card */}
           <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100">
             <div className="flex items-center justify-between mb-3">
               <div>
@@ -849,7 +638,6 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              {/* Normal Earning Plan */}
               <div
                 className={`rounded-2xl p-3.5 border-2 transition flex flex-col justify-between ${
                   planStatus.active && planStatus.plan === 'normal'
@@ -885,7 +673,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Premium Earning Plan */}
               <div
                 className={`rounded-2xl p-3.5 border-2 transition flex flex-col justify-between relative overflow-hidden ${
                   planStatus.active && planStatus.plan === 'premium'
@@ -921,7 +708,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Quick Action Grid: Daily Coin + Invite Friends */}
           <div className="grid grid-cols-2 gap-3">
             <button
               onClick={() => setActiveTab('earn')}
@@ -952,7 +738,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Have a promo code? Card + Announcements Channel Button */}
           <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -988,9 +773,7 @@ export default function App() {
         </main>
       )}
 
-      {/* ==========================================
-          TAB 2: DAILY EARNING (BIG ROLLING GOLD COIN)
-         ========================================== */}
+      {/* TAB 2: DAILY EARNING */}
       {activeTab === 'earn' && (
         <main className="p-4 space-y-5">
           <div>
@@ -1000,7 +783,6 @@ export default function App() {
             </p>
           </div>
 
-          {/* Active Plan Banner */}
           <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex items-center justify-between">
             <div>
               <p className="text-[11px] uppercase font-bold text-slate-400">Current Membership</p>
@@ -1019,7 +801,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Big Rolling Golden Coin Centerpiece */}
           <div className="bg-gradient-to-b from-[#0F1E36] to-[#1A2E4C] rounded-3xl p-6 text-white shadow-xl flex flex-col items-center text-center relative overflow-hidden">
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.18),transparent_70%)] pointer-events-none" />
 
@@ -1031,7 +812,6 @@ export default function App() {
                 : 'Ready to Roll'}
             </span>
 
-            {/* 3D Gold Coin */}
             <div className="relative my-2 flex items-center justify-center">
               <div
                 className={`w-44 h-44 rounded-full bg-gradient-to-tr from-amber-600 via-yellow-400 to-amber-200 p-2 shadow-[0_0_45px_rgba(245,158,11,0.55)] flex items-center justify-center ${
@@ -1048,14 +828,12 @@ export default function App() {
               </div>
             </div>
 
-            {/* 24-Hour Countdown Display */}
             <div className="mt-6 w-full">
               <p className="text-xs text-slate-300">Time Remaining</p>
               <div className="text-3xl font-mono font-extrabold text-amber-400 tracking-wider mt-1">
                 {miningStatus.formatted}
               </div>
 
-              {/* Progress Bar */}
               <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden mt-3">
                 <div
                   className="h-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-500"
@@ -1064,7 +842,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Start / Rolling / Claim Action Button */}
             <div className="w-full mt-6">
               {!planStatus.active ? (
                 <button
@@ -1103,9 +880,7 @@ export default function App() {
         </main>
       )}
 
-      {/* ==========================================
-          TAB 3: INVITE FRIENDS ($0.70 PER QUALIFIED)
-         ========================================== */}
+      {/* TAB 3: INVITE FRIENDS */}
       {activeTab === 'invite' && (
         <main className="p-4 space-y-4">
           <div>
@@ -1169,7 +944,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* 3-Column Referral Stats */}
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-white rounded-2xl p-3.5 text-center shadow-sm border border-slate-100">
               <p className="text-xl font-extrabold text-slate-900">{referrals.length}</p>
@@ -1187,7 +961,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Friends List */}
           <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100">
             <h3 className="font-extrabold text-sm text-slate-900 mb-3">Your friends</h3>
             {referrals.length === 0 ? (
@@ -1224,12 +997,9 @@ export default function App() {
         </main>
       )}
 
-      {/* ==========================================
-          TAB 4: WALLET ($5 DAILY MIN / $10 REFERRAL MIN)
-         ========================================== */}
+      {/* TAB 4: WALLET */}
       {activeTab === 'wallet' && (
         <main className="p-4 space-y-4">
-          {/* Top Compact Summary */}
           <div className="rounded-3xl bg-gradient-to-r from-[#0F1E36] to-[#4A3510] p-4 text-white grid grid-cols-3 gap-2 text-center shadow">
             <div>
               <p className="text-[11px] text-slate-300">Daily Bal.</p>
@@ -1251,7 +1021,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* USDT BEP20 Wallet Address Card */}
           <form onSubmit={handleSaveWallet} className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
             <h3 className="font-extrabold text-base text-slate-900">USDT (BEP20) Wallet</h3>
             <input
@@ -1270,11 +1039,9 @@ export default function App() {
             </button>
           </form>
 
-          {/* Withdraw Card */}
           <form onSubmit={handleWithdraw} className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
             <h3 className="font-extrabold text-base text-slate-900">Withdraw USDT</h3>
 
-            {/* Balance Source Selector */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1346,7 +1113,6 @@ export default function App() {
             </button>
           </form>
 
-          {/* Withdrawal History */}
           <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100">
             <h3 className="font-extrabold text-sm text-slate-900 mb-3">History</h3>
             {withdrawalHistory.length === 0 ? (
@@ -1382,9 +1148,7 @@ export default function App() {
         </main>
       )}
 
-      {/* ==========================================
-          TAB 5: ADMIN PANEL (ONLY FOR ID 9278551040)
-         ========================================== */}
+      {/* TAB 5: ADMIN PANEL */}
       {activeTab === 'admin' && isAdmin && (
         <main className="p-4 space-y-4">
           <div className="flex items-center justify-between">
@@ -1402,7 +1166,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Admin Sub-Tabs */}
           <div className="grid grid-cols-4 gap-1.5 bg-slate-200/70 p-1 rounded-2xl text-[11px] font-bold">
             {[
               { id: 'payments', label: `Plans (${pendingPayments.length})` },
@@ -1422,7 +1185,6 @@ export default function App() {
             ))}
           </div>
 
-          {/* Subtab 1: Pending Plan Deposits */}
           {adminSubTab === 'payments' && (
             <div className="space-y-3">
               {pendingPayments.length === 0 ? (
@@ -1484,7 +1246,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Subtab 2: Pending Withdrawals */}
           {adminSubTab === 'withdrawals' && (
             <div className="space-y-3">
               {pendingWithdrawals.length === 0 ? (
@@ -1532,7 +1293,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Subtab 3: Create Promo Codes */}
           {adminSubTab === 'promos' && (
             <div className="space-y-3">
               <form onSubmit={handleCreatePromo} className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
@@ -1582,7 +1342,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Subtab 4: Admin Receiving BEP20 Address */}
           {adminSubTab === 'settings' && (
             <form onSubmit={handleUpdateDepositWallet} className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
               <h3 className="font-extrabold text-sm text-slate-900">Receiving USDT (BEP20) Wallet</h3>
@@ -1601,9 +1360,7 @@ export default function App() {
         </main>
       )}
 
-      {/* ==========================================
-          PLAN PAYMENT MODAL (USDT BEP20 DEPOSIT)
-         ========================================== */}
+      {/* PLAN PAYMENT MODAL */}
       {selectedPlanModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl">
@@ -1707,10 +1464,7 @@ export default function App() {
         </div>
       )}
 
-      {/* ==========================================
-          BOTTOM NAVIGATION BAR
-          ("More" 3-line Admin tab ONLY renders for ID 9278551040)
-         ========================================== */}
+      {/* BOTTOM NAVIGATION BAR */}
       <nav className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 backdrop-blur border-t border-slate-100 px-2 pb-2 pt-2 flex items-center justify-around z-40">
         <button
           onClick={() => setActiveTab('home')}
